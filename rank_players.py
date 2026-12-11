@@ -111,7 +111,7 @@ def parse_optional_level(row: dict, *columns: str) -> int | None:
     for column in columns:
         try:
             value = int(parse_float(row.get(column) or ""))
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
         if value >= 0:
             return value

@@ -143,6 +143,10 @@ class TestParsePlayers(unittest.TestCase):
         self.assertEqual(players[1]["coach_level"], 7)
         self.assertIsNone(players[1]["assistant_levels"])
 
+    def test_unparseable_training_level_is_none(self):
+        self.assertIsNone(rank_players.parse_optional_level({"X": "inf"}, "X"))
+        self.assertIsNone(rank_players.parse_optional_level({"X": "abc"}, "X"))
+
     def test_malformed_row_skipped_with_warning(self):
         path = write_csv([
             "3;Bad;;Row;21;10;3;0;;7;8;1.0;oops;4.0;4.0;5.0;15.0;2.0;",
