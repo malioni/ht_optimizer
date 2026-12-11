@@ -225,6 +225,10 @@ def run_ranking(csv_text, position, weights_json, use_form, orders_json):
             "form": e["form"],
             "exp": e["experience"],
             "spec": e["specialty"],
+            "training": e["training"],
+            "stamina": e["stamina_pct"],
+            "coach": e["coach_level"],
+            "asst": e["assistant_levels"],
             "totals": {label: e["totals"][label] for label in labels},
             "avg": e["average"],
             "best": e["best_order"],
@@ -306,6 +310,8 @@ function sortValue(row, key) {
   if (key === "form") return row.form;
   if (key === "exp") return row.exp;
   if (key === "spec") return row.spec;
+  if (key === "training") return row.training;
+  if (key === "stamina" || key === "coach" || key === "asst") return row[key] ?? -1;
   if (key === "avg") return row.avg;
   return row.totals[key];
 }
@@ -334,6 +340,10 @@ function headerCells() {
     { key: "form", label: "Form" },
     { key: "exp", label: "Exp" },
     { key: "spec", label: "Spec" },
+    { key: "training", label: "Training" },
+    { key: "stamina", label: "Stam %" },
+    { key: "coach", label: "Coach" },
+    { key: "asst", label: "Asst" },
     ...lastResult.labels.map(label => ({ key: label, label })),
     { key: "avg", label: "Avg" },
     { key: "__default", label: "Best" },
@@ -357,6 +367,10 @@ function render() {
       "<td class='num'>" + row.form + "</td>",
       "<td class='num'>" + row.exp + "</td>",
       "<td>" + escapeHtml(row.spec) + "</td>",
+      "<td>" + escapeHtml(row.training || "—") + "</td>",
+      "<td class='num'>" + optional(row.stamina) + "</td>",
+      "<td class='num'>" + optional(row.coach) + "</td>",
+      "<td class='num'>" + optional(row.asst) + "</td>",
       ...lastResult.labels.map(label => {
         const cls = label === row.best ? "num best-val" : "num";
         return "<td class='" + cls + "'>" + row.totals[label].toFixed(3) + "</td>";
@@ -387,11 +401,13 @@ function render() {
 el("download").addEventListener("click", () => {
   if (!lastResult) return;
   const head = ["Rank", "Player", "Age", "Form", "Exp", "Spec",
+                "Training", "Stamina %", "Coach", "Assistants",
                 ...lastResult.labels, "Avg", "Best"];
   const lines = [head.join(",")];
   for (const row of sortedRows()) {
     lines.push([
       row.rank, csvField(row.name), row.age, row.form, row.exp, csvField(row.spec),
+      csvField(row.training), row.stamina ?? "", row.coach ?? "", row.asst ?? "",
       ...lastResult.labels.map(label => row.totals[label].toFixed(4)),
       row.avg.toFixed(4), csvField(row.best),
     ].join(","));
@@ -403,6 +419,10 @@ el("download").addEventListener("click", () => {
   a.click();
   URL.revokeObjectURL(a.href);
 });
+
+function optional(value) {
+  return value === null || value === undefined ? "—" : String(value);
+}
 
 function csvField(value) {
   return /[",\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;

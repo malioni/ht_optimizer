@@ -111,6 +111,42 @@ class TestParsePlayers(unittest.TestCase):
         self.assertAlmostEqual(players[0]["skills"]["Playmaking"], 10.02)
         self.assertAlmostEqual(players[0]["skills"]["Defending"], 13.3299)
 
+    def test_training_info_absent_columns_are_none(self):
+        path = write_csv([
+            "2;Ako;;Jansons;21;77;4;0;;6;8;1.0;3.0;4.0;4.0;5.0;15.3045;2.0;",
+        ])
+        self.addCleanup(os.remove, path)
+        players, _ = rank_players.parse_players(path)
+        self.assertEqual(players[0]["training"], "")
+        self.assertIsNone(players[0]["stamina_pct"])
+        self.assertIsNone(players[0]["coach_level"])
+        self.assertIsNone(players[0]["assistant_levels"])
+
+    def test_parses_training_info(self):
+        header = (CSV_HEADER + "TrainingName;StaminaTrainingPart;StaminaTrainingPart_Last;"
+                  "TeamTrainerSkill;AssistantTrainerLevels;")
+        row = "1;Ako;;Jansons;21;77;4;0;;6;8;1.0;3.0;4.0;4.0;5.0;15.3045;2.0;"
+        fd, path = tempfile.mkstemp(suffix=".csv")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(header + "\n")
+            f.write(row + "Playmaking;12;10;8;10;\n")
+            f.write(row.replace("Ako", "Old") + ";;15;7;-1;\n")
+        self.addCleanup(os.remove, path)
+        players, warnings = rank_players.parse_players(path)
+        self.assertEqual(warnings, [])
+        self.assertEqual(players[0]["training"], "Playmaking")
+        self.assertEqual(players[0]["stamina_pct"], 12)
+        self.assertEqual(players[0]["coach_level"], 8)
+        self.assertEqual(players[0]["assistant_levels"], 10)
+        # Older exports lack StaminaTrainingPart; -1 means hidden/unknown.
+        self.assertEqual(players[1]["stamina_pct"], 15)
+        self.assertEqual(players[1]["coach_level"], 7)
+        self.assertIsNone(players[1]["assistant_levels"])
+
+    def test_unparseable_training_level_is_none(self):
+        self.assertIsNone(rank_players.parse_optional_level({"X": "inf"}, "X"))
+        self.assertIsNone(rank_players.parse_optional_level({"X": "abc"}, "X"))
+
     def test_malformed_row_skipped_with_warning(self):
         path = write_csv([
             "3;Bad;;Row;21;10;3;0;;7;8;1.0;oops;4.0;4.0;5.0;15.0;2.0;",

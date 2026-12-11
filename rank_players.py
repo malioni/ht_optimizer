@@ -106,6 +106,18 @@ def parse_float(value: str) -> float:
     return float(str(value).strip().replace(",", "."))
 
 
+def parse_optional_level(row: dict, *columns: str) -> int | None:
+    """First non-negative integer among the given columns; -1/blank/missing mean unknown."""
+    for column in columns:
+        try:
+            value = int(parse_float(row.get(column) or ""))
+        except (ValueError, OverflowError):
+            continue
+        if value >= 0:
+            return value
+    return None
+
+
 def parse_players(csv_path: str) -> tuple[list[dict], list[str]]:
     """Read the player export; returns (players, warnings for skipped rows)."""
     players = []
@@ -130,6 +142,11 @@ def parse_players(csv_path: str) -> tuple[list[dict], list[str]]:
                 "experience": experience,
                 "specialty": parse_specialty(row),
                 "skills": skills,
+                "training": (row.get("TrainingName") or "").strip(),
+                "stamina_pct": parse_optional_level(
+                    row, "StaminaTrainingPart", "StaminaTrainingPart_Last"),
+                "coach_level": parse_optional_level(row, "TeamTrainerSkill"),
+                "assistant_levels": parse_optional_level(row, "AssistantTrainerLevels"),
             })
     return players, warnings
 
