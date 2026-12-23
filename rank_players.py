@@ -147,6 +147,9 @@ def parse_players(csv_path: str) -> tuple[list[dict], list[str]]:
                     row, "StaminaTrainingPart", "StaminaTrainingPart_Last"),
                 "coach_level": parse_optional_level(row, "TeamTrainerSkill"),
                 "assistant_levels": parse_optional_level(row, "AssistantTrainerLevels"),
+                # Every CSV field as text, for display; surplus unnamed fields are dropped.
+                "raw": {column: (value or "").strip()
+                        for column, value in row.items() if column},
             })
     return players, warnings
 

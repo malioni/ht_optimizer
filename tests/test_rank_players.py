@@ -143,6 +143,20 @@ class TestParsePlayers(unittest.TestCase):
         self.assertEqual(players[1]["coach_level"], 7)
         self.assertIsNone(players[1]["assistant_levels"])
 
+    def test_raw_keeps_every_named_csv_field(self):
+        path = write_csv([
+            " 7 ;Ako;;Jansons;21;77;4;0;;6;8;1.0;3.0;4.0;4.0;5.0;15.3045;2.0;;surplus;",
+            "8;Short;;Row;21;77;4;0;;6;8;1.0;3.0;4.0;4.0;5.0;15.3045;2.0",
+        ])
+        self.addCleanup(os.remove, path)
+        players, _ = rank_players.parse_players(path)
+        columns = [c for c in CSV_HEADER.split(";") if c]
+        for player in players:
+            self.assertEqual(list(player["raw"]), columns)
+        self.assertEqual(players[0]["raw"]["PlayerID"], "7")
+        self.assertEqual(players[0]["raw"]["DefenderSkill"], "15.3045")
+        self.assertEqual(players[0]["raw"]["NickName"], "")
+
     def test_unparseable_training_level_is_none(self):
         self.assertIsNone(rank_players.parse_optional_level({"X": "inf"}, "X"))
         self.assertIsNone(rank_players.parse_optional_level({"X": "abc"}, "X"))
