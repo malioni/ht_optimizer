@@ -95,6 +95,12 @@
   tbody tr:nth-child(even) { background: var(--row-alt); }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.best-val { font-weight: 700; color: var(--accent); }
+  td.long { white-space: normal; min-width: 16rem; max-width: 28rem; }
+  .picker { margin-bottom: 0.9rem; }
+  .picker summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; color: var(--accent); }
+  .picker-body { border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin-top: 0.5rem; }
+  .picker fieldset { border: none; margin: 0 0 0.8rem; padding: 0; min-width: 0; }
+  .picker legend { font-weight: 600; font-size: 0.8rem; color: var(--muted); padding: 0; }
   .warnings { color: var(--warn); font-size: 0.85rem; margin-top: 0.75rem; }
   .results-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
   footer { color: var(--muted); font-size: 0.8rem; margin-top: 2rem; }
@@ -106,7 +112,7 @@
   <h1>HT Player Position Ranker</h1>
   <p class="subtitle">Upload a player CSV export, pick a position, and rank players by their rating
   contribution for each individual order. All computation runs in your browser.
-  Click a column header to sort by it.</p>
+  Click a column header to sort by it, or open &ldquo;Columns&rdquo; to choose what is shown.</p>
 
   <div class="card">
     <label for="file">Player CSV export <span class="hint">(semicolon-separated)</span></label>
@@ -152,6 +158,13 @@
       <strong id="results-title"></strong>
       <button class="secondary" id="download">Download CSV</button>
     </div>
+    <details class="picker">
+      <summary>Columns</summary>
+      <div class="picker-body">
+        <div id="column-groups"></div>
+        <button class="secondary" id="reset-columns" type="button">Reset to default</button>
+      </div>
+    </details>
     <div class="table-scroll"><table id="results"></table></div>
     <div class="warnings" id="warnings"></div>
   </div>
@@ -162,6 +175,7 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script src="columns.js"></script>
 <script>
 const SECTORS = ["LB", "MB", "RB", "M", "LF", "MF", "RF"];
 const PY_FILES = ["contributions.py", "ratings.py", "rank_players.py"];
@@ -170,7 +184,9 @@ const el = (id) => document.getElementById(id);
 let pyRun = null;
 let ordersByPosition = null;
 let lastResult = null;
-let sortState = { key: "__default", asc: false };
+let sortState = { key: "best", asc: false };
+let columns = [];
+let columnChoices = loadColumnChoices();
 
 // Visible, editable sector weights (default 1.0 each)
 for (const s of SECTORS) {
@@ -222,13 +238,9 @@ def run_ranking(csv_text, position, weights_json, use_form, orders_json):
             "rank": i,
             "name": e["name"],
             "age": e["age"],
-            "form": e["form"],
-            "exp": e["experience"],
             "spec": e["specialty"],
-            "training": e["training"],
             "stamina": e["stamina_pct"],
-            "coach": e["coach_level"],
-            "asst": e["assistant_levels"],
+            "raw": e["raw"],
             "totals": {label: e["totals"][label] for label in labels},
             "avg": e["average"],
             "best": e["best_order"],
@@ -284,9 +296,12 @@ el("run").addEventListener("click", async () => {
     const result = JSON.parse(pyRun(
       csvText, el("position").value, JSON.stringify(weights),
       el("use-form").checked, JSON.stringify(enabled)));
+    result.positionName = el("position").selectedOptions[0].textContent;
     lastResult = result;
-    sortState = { key: "__default", asc: false };
-    render(result);
+    sortState = { key: "best", asc: false };
+    columns = HTColumns.buildColumns(result);
+    renderColumnPicker();
+    render();
     setStatus("Ready.", false);
   } catch (err) {
     setStatus("Error: " + err, true);
@@ -298,100 +313,97 @@ function setStatus(text, isError) {
   el("status").className = isError ? "error" : "";
 }
 
-function ageDays(age) {
-  const [years, days] = String(age).split(".");
-  return (parseInt(years, 10) || 0) * 112 + (parseInt(days, 10) || 0);
+// Column choices are stored as overrides ({column key: shown?}) of the defaults.
+function loadColumnChoices() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("ht-ranker-columns"));
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
 }
 
-function sortValue(row, key) {
-  if (key === "rank") return row.rank;
-  if (key === "name") return row.name;
-  if (key === "age") return ageDays(row.age);
-  if (key === "form") return row.form;
-  if (key === "exp") return row.exp;
-  if (key === "spec") return row.spec;
-  if (key === "training") return row.training;
-  if (key === "stamina" || key === "coach" || key === "asst") return row[key] ?? -1;
-  if (key === "avg") return row.avg;
-  return row.totals[key];
+function saveColumnChoices() {
+  try {
+    localStorage.setItem("ht-ranker-columns", JSON.stringify(columnChoices));
+  } catch {
+    // Storage unavailable: choices still apply until the page is closed.
+  }
 }
+
+function visibleColumns() {
+  return columns.filter(c => HTColumns.isVisible(c, columnChoices));
+}
+
+function renderColumnPicker() {
+  el("column-groups").innerHTML = "";
+  for (const group of HTColumns.GROUPS) {
+    const members = columns.filter(c => c.group === group);
+    if (!members.length) continue;
+    const fieldset = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = group;
+    const checks = document.createElement("div");
+    checks.className = "checks";
+    for (const column of members) {
+      const wrap = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = HTColumns.isVisible(column, columnChoices);
+      box.addEventListener("change", () => {
+        columnChoices[column.key] = box.checked;
+        saveColumnChoices();
+        render();
+      });
+      wrap.append(box, document.createTextNode(column.label));
+      checks.append(wrap);
+    }
+    fieldset.append(legend, checks);
+    el("column-groups").append(fieldset);
+  }
+}
+
+el("reset-columns").addEventListener("click", () => {
+  columnChoices = {};
+  saveColumnChoices();
+  renderColumnPicker();
+  render();
+});
 
 function sortedRows() {
-  const rows = [...lastResult.rows];
-  if (sortState.key === "__default") {
-    if (sortState.asc) rows.reverse();
-    return rows;
-  }
-  const key = sortState.key;
-  rows.sort((a, b) => {
-    const va = sortValue(a, key);
-    const vb = sortValue(b, key);
-    const cmp = typeof va === "string" ? va.localeCompare(vb) : va - vb;
-    return sortState.asc ? cmp : -cmp;
-  });
-  return rows;
-}
-
-function headerCells() {
-  return [
-    { key: "rank", label: "Rank" },
-    { key: "name", label: "Player" },
-    { key: "age", label: "Age" },
-    { key: "form", label: "Form" },
-    { key: "exp", label: "Exp" },
-    { key: "spec", label: "Spec" },
-    { key: "training", label: "Training" },
-    { key: "stamina", label: "Stam %" },
-    { key: "coach", label: "Coach" },
-    { key: "asst", label: "Asst" },
-    ...lastResult.labels.map(label => ({ key: label, label })),
-    { key: "avg", label: "Avg" },
-    { key: "__default", label: "Best" },
-  ];
+  const column = columns.find(c => c.key === sortState.key);
+  return HTColumns.sortRows(lastResult.rows, column, sortState.asc);
 }
 
 function render() {
-  const position = el("position").selectedOptions[0].textContent;
+  const position = lastResult.positionName;
   el("results-title").textContent =
     position + " — " + lastResult.rows.length + " players ranked";
-  const thead = "<thead><tr>" + headerCells().map(h => {
-    const arrow = sortState.key === h.key
+  const shown = visibleColumns();
+  const thead = "<thead><tr>" + shown.map(c => {
+    const arrow = sortState.key === c.key
       ? " <span class='arrow'>" + (sortState.asc ? "▲" : "▼") + "</span>" : "";
-    return "<th data-key=\"" + escapeHtml(h.key) + "\">" + escapeHtml(h.label) + arrow + "</th>";
+    return "<th>" + escapeHtml(c.label) + arrow + "</th>";
   }).join("") + "</tr></thead>";
-  const body = sortedRows().map(row => {
-    const cells = [
-      "<td class='num'>" + row.rank + "</td>",
-      "<td>" + escapeHtml(row.name) + "</td>",
-      "<td class='num'>" + row.age + "</td>",
-      "<td class='num'>" + row.form + "</td>",
-      "<td class='num'>" + row.exp + "</td>",
-      "<td>" + escapeHtml(row.spec) + "</td>",
-      "<td>" + escapeHtml(row.training || "—") + "</td>",
-      "<td class='num'>" + optional(row.stamina) + "</td>",
-      "<td class='num'>" + optional(row.coach) + "</td>",
-      "<td class='num'>" + optional(row.asst) + "</td>",
-      ...lastResult.labels.map(label => {
-        const cls = label === row.best ? "num best-val" : "num";
-        return "<td class='" + cls + "'>" + row.totals[label].toFixed(3) + "</td>";
-      }),
-      "<td class='num'>" + row.avg.toFixed(3) + "</td>",
-      "<td>" + escapeHtml(row.best) + "</td>",
-    ];
-    return "<tr>" + cells.join("") + "</tr>";
-  }).join("");
-  el("results").innerHTML = thead + "<tbody>" + body + "</tbody>";
-  for (const th of el("results").querySelectorAll("th")) {
+  const body = sortedRows().map(row => "<tr>" + shown.map(c => {
+    const classes = [];
+    if (c.numeric) classes.push("num");
+    if (c.type === "long") classes.push("long");
+    if (c.order && c.order === row.best) classes.push("best-val");
+    return "<td class='" + classes.join(" ") + "'>"
+      + escapeHtml(HTColumns.displayText(c, row) || "—") + "</td>";
+  }).join("") + "</tr>").join("");
+  el("results").innerHTML = shown.length
+    ? thead + "<tbody>" + body + "</tbody>"
+    : "<tbody><tr><td>No columns selected. Open “Columns” above to choose some.</td></tr></tbody>";
+  el("download").disabled = !shown.length;
+  el("results").querySelectorAll("th").forEach((th, i) => {
     th.addEventListener("click", () => {
-      const key = th.dataset.key;
-      if (sortState.key === key) {
-        sortState.asc = !sortState.asc;
-      } else {
-        sortState = { key, asc: false };
-      }
+      const key = shown[i].key;
+      sortState = { key, asc: sortState.key === key ? !sortState.asc : false };
       render();
     });
-  }
+  });
   el("warnings").textContent = lastResult.warnings.length
     ? "Skipped rows: " + lastResult.warnings.join("; ")
     : "";
@@ -400,17 +412,10 @@ function render() {
 
 el("download").addEventListener("click", () => {
   if (!lastResult) return;
-  const head = ["Rank", "Player", "Age", "Form", "Exp", "Spec",
-                "Training", "Stamina %", "Coach", "Assistants",
-                ...lastResult.labels, "Avg", "Best"];
-  const lines = [head.join(",")];
+  const shown = visibleColumns();
+  const lines = [shown.map(c => csvField(c.label)).join(",")];
   for (const row of sortedRows()) {
-    lines.push([
-      row.rank, csvField(row.name), row.age, row.form, row.exp, csvField(row.spec),
-      csvField(row.training), row.stamina ?? "", row.coach ?? "", row.asst ?? "",
-      ...lastResult.labels.map(label => row.totals[label].toFixed(4)),
-      row.avg.toFixed(4), csvField(row.best),
-    ].join(","));
+    lines.push(shown.map(c => csvField(HTColumns.exportText(c, row))).join(","));
   }
   const blob = new Blob([lines.join("\n")], { type: "text/csv" });
   const a = document.createElement("a");
@@ -420,12 +425,8 @@ el("download").addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 
-function optional(value) {
-  return value === null || value === undefined ? "—" : String(value);
-}
-
 function csvField(value) {
-  return /[",\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+  return /[",\r\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
 }
 
 function escapeHtml(text) {
